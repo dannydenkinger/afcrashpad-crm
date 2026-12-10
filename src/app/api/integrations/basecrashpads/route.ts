@@ -25,7 +25,7 @@ function iso(v: unknown): string {
     return v instanceof Date ? v.toISOString() : clean(v)
 }
 function portalId(d: FirebaseFirestore.DocumentData) {
-    return clean(d.portalInquiryId || d.portal_inquiry_id) || /(?:^|\n)Portal inquiry ([a-zA-Z0-9_-]+) · non-A:/i.exec(clean(d.notes))?.[1] || ""
+    return clean(d.portalInquiryId || d.portal_inquiry_id) || /(?:^|\n)(?:Notes:\s*)?Portal inquiry ([a-zA-Z0-9_-]+) · non-A:/i.exec(clean(d.notes))?.[1] || ""
 }
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers: {"Cache-Control": "private, no-store"} })
 async function authorized(req: Request) {
@@ -41,7 +41,8 @@ async function readFinance(source: Source, cursor: string) {
     let query: FirebaseFirestore.Query = grouped ? adminDb.collectionGroup(source) : adminDb.collection(source)
     query = query.select(...financialFields[source], "workspaceId", "deletedAt").orderBy(FieldPath.documentId())
     if (cursor) {
-        if (grouped ? !/^[^/]+\/[^/]+\/[^/]+\/[^/]+$/.test(cursor) : !safeId(cursor)) return json({error:"Invalid cursor"}, 400)
+        const parts = cursor.split("/")
+        if (grouped ? parts.length % 2 !== 0 || parts.at(-2) !== source || !parts.every(safeId) : !safeId(cursor)) return json({error:"Invalid cursor"}, 400)
         query = query.startAfter(grouped ? adminDb.doc(cursor) : cursor)
     }
     const size = 160
