@@ -36,6 +36,7 @@
     "firebase": "^12.10.0",
     "firebase-admin": "^13.7.0",
     "framer-motion": "^12.34.3",
+    "google-auth-library": "10.6.1",
     "googleapis": "^171.4.0",
     "lucide-react": "^0.575.0",
     "next": "16.1.6",
