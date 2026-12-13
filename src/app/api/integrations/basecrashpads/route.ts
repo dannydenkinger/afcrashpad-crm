@@ -10,7 +10,7 @@ const audience = "https://afcrashpad-crm.vercel.app/api/integrations/basecrashpa
 const reader = "firebase-adminsdk-fbsvc@base-crashpads.iam.gserviceaccount.com"
 const verifier = new OAuth2Client()
 const financialFields = {
-    opportunities: ["name", "militaryBase", "status", "source", "utmSource", "portalInquiryId", "portal_inquiry_id", "notes", "opportunityValue", "estimatedProfit", "expenses", "stayStartDate", "stayEndDate", "pipelineStageId", "revenueStatus", "paymentStatus", "collectedAmount", "collectedDate", "createdAt"],
+    opportunities: ["name", "militaryBase", "status", "source", "utmSource", "portalInquiryId", "portal_inquiry_id", "notes", "opportunityValue", "recordedBookedValue", "lodgingValuation", "nonAStatus", "estimatedProfit", "expenses", "stayStartDate", "stayEndDate", "pipelineStageId", "revenueStatus", "paymentStatus", "collectedAmount", "collectedDate", "createdAt"],
     expenses: ["description", "amount", "category", "date", "createdAt", "opportunityId"],
     commissions: ["agentName", "dealName", "opportunityId", "dealValue", "commissionRate", "commissionAmount", "status", "earnedAt", "paidAt", "createdAt"],
     referrals: ["referrerName", "referredName", "referredOpportunityId", "dealValue", "payoutAmount", "status", "payoutPaidAt", "convertedAt", "createdAt"],
@@ -78,7 +78,7 @@ async function readInquiries(params: URLSearchParams) {
     const byId = new Map(contacts.filter(d=>d.exists && own(d.data()!)).map(d=>[d.id,d.data()!]))
     const rows = docs.map(doc=>{
         const d=doc.data(), contact=byId.get(d.contactId)
-        return {id:doc.id,contactId:clean(d.contactId),name:clean(contact?.name) || clean(d.name).replace(/\s*- Inquiry$/i,""),email:clean(contact?.email || d.email),phone:clean(contact?.phone || d.phone),base:clean(d.militaryBase || d.base),checkIn:iso(d.stayStartDate).slice(0,10),checkOut:iso(d.stayEndDate).slice(0,10),notes:clean(d.notes),reason:clean(d.reasonForStay),createdAt:iso(d.createdAt)}
+        return {id:doc.id,contactId:clean(d.contactId),name:clean(contact?.name) || clean(d.name).replace(/\s*- Inquiry$/i,""),email:clean(contact?.email || d.email),phone:clean(contact?.phone || d.phone),nonAStatus:d.nonAStatus || "unsure",base:clean(d.militaryBase || d.base),checkIn:iso(d.stayStartDate).slice(0,10),checkOut:iso(d.stayEndDate).slice(0,10),notes:clean(d.notes),reason:clean(d.reasonForStay),createdAt:iso(d.createdAt)}
     })
     const last = snap.docs.at(-1), at = last?.get("createdAt") as Timestamp | undefined
     return json({version:1,rows,cursor:last && at ? {seconds:at.seconds,nanos:at.nanoseconds,after:last.id} : null,more:snap.size===40})
@@ -107,7 +107,9 @@ export async function PATCH(req: Request) {
             if (!deal) return "unlinked"
             const status = valueDecision(deal, update)
             if (status === "unlinked" || status === "stale") return status
-            if (status === "matched" && deal.baseCrashpadsValueVersion === update.version) return status
+            const metadata = update.lodgingValuation
+            if (status === "matched" && deal.baseCrashpadsValueVersion === update.version &&
+                (!metadata || (deal.nonAStatus === update.nonAStatus && Object.entries(metadata).every(([key,val]) => deal.lodgingValuation?.[key] === val)))) return status
             const value = update.cents === null ? null : update.cents / 100
             if (status === "updated") {
                 tx.set(ref.collection("lodgingValueHistory").doc(), {
@@ -115,7 +117,8 @@ export async function PATCH(req: Request) {
                     sourceVersion: update.version, recordedAt: Timestamp.now(),
                 })
             }
-            tx.update(ref, { opportunityValue: value, portalInquiryId: update.inquiryId, baseCrashpadsValueVersion: update.version })
+            tx.update(ref, { opportunityValue: value, portalInquiryId: update.inquiryId, baseCrashpadsValueVersion: update.version,
+                ...(metadata ? {nonAStatus:update.nonAStatus, lodgingValuation:metadata} : {}) })
             return status
         })
         return result === "unlinked" ? json({error:"Linked opportunity not found"}, 409) : json({version:1,status:result})

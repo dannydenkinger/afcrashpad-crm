@@ -1,12 +1,14 @@
 "use client"
 
-import { useState, useEffect, useCallback, useRef } from "react"
+import { useLodgingCatalog } from "@/lib/use-lodging-catalog";
+import { governmentLodgingQuote } from "@/lib/government-lodging";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import {
-    DollarSign, MapPin, Phone, Mail, FileText, CheckCircle2, MoreVertical, MessageSquare, Calculator, User, Trash2, FileDown, Ban, Plus, X, CreditCard, Banknote, Wallet
+    DollarSign, MapPin, Phone, Mail, FileText, CheckCircle2, MoreVertical, MessageSquare, User, Trash2, FileDown, Ban, Plus, X, CreditCard, Banknote, Wallet
 } from "lucide-react"
 import { exportToPDF } from "@/lib/export-pdf"
 import { buildDealProfileHtml } from "@/components/PrintableProfile"
@@ -18,13 +20,6 @@ import {
 } from "@/components/ui/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Separator } from "@/components/ui/separator"
-import {
-    Dialog,
-    DialogContent,
-    DialogHeader,
-    DialogTitle,
-    DialogTrigger,
-} from "@/components/ui/dialog"
 import {
     AlertDialog,
     AlertDialogAction,
@@ -60,15 +55,7 @@ import { DEAL_STATUS_LABELS, DEAL_STATUS_COLORS } from "@/types"
 import { toast } from "sonner"
 import dynamic from "next/dynamic"
 
-const OffBaseLodgingCalculator = dynamic(() => import("@/components/calculators/OffBaseLodgingCalculator"), {
-    ssr: false,
-    loading: () => <div className="h-[300px] flex items-center justify-center">Loading Off-Base Calculator...</div>
-})
 
-const OnBaseLodgingCalculator = dynamic(() => import("@/components/calculators/OnBaseLodgingCalculator").then(mod => mod.OnBaseLodgingCalculator), {
-    ssr: false,
-    loading: () => <div className="h-[300px] flex items-center justify-center">Loading On-Base Calculator...</div>
-})
 
 function BaseCombobox({ value, bases, onChange }: { value: string; bases: string[]; onChange: (val: string) => void }) {
     const [open, setOpen] = useState(false)
@@ -132,7 +119,6 @@ interface DealDetailSheetProps {
     saveStatus: 'idle' | 'success' | 'error'
     onSave: () => void
     onDelete: (id: string) => void
-    onSyncCalculatorValue: (val: number, type: "BAH" | "VA" | "ON_BASE" | "OFF_BASE") => void
     contactTimeline: TimelineItem[] | null
     timelineLoading: boolean
     onRefetchTimeline: () => void
@@ -160,7 +146,6 @@ export function DealDetailSheet({
     saveStatus,
     onSave,
     onDelete,
-    onSyncCalculatorValue,
     contactTimeline,
     timelineLoading,
     onRefetchTimeline,
@@ -172,7 +157,6 @@ export function DealDetailSheet({
     onLinkContact,
 }: DealDetailSheetProps) {
     // Internal state for the sheet
-    const [isCalculatorOpen, setIsCalculatorOpen] = useState(false)
     const [noteToDelete, setNoteToDelete] = useState<{ contactId: string; noteId: string } | null>(null)
     const [isDeletingNote, setIsDeletingNote] = useState(false)
     const [formErrors, setFormErrors] = useState<Record<string, string>>({})
@@ -334,7 +318,12 @@ export function DealDetailSheet({
     }
 
     const totalPaid = payments.reduce((sum, p) => sum + p.amount, 0)
-    const dealValue = selectedDeal?.value || 0
+    const catalog = useLodgingCatalog(!!selectedDeal);
+    const localQuote = useMemo(() => selectedDeal && !selectedDeal.lodgingInquiryId
+        ? governmentLodgingQuote(selectedDeal.base || "", selectedDeal.startDate, selectedDeal.endDate, selectedDeal.nonAStatus === "yes", catalog)
+        : null, [selectedDeal?.base, selectedDeal?.startDate, selectedDeal?.endDate, selectedDeal?.nonAStatus, selectedDeal?.lodgingInquiryId, catalog]);
+    const shownValue = localQuote?.cents != null ? localQuote.cents / 100 : selectedDeal?.hasRecordedValue ? selectedDeal.value : null;
+    const dealValue = shownValue ?? 0
     const paymentProgress = dealValue > 0 ? Math.min((totalPaid / dealValue) * 100, 100) : 0
 
     const paymentMethodLabels: Record<string, string> = {
@@ -833,55 +822,22 @@ export function DealDetailSheet({
                                                     <Button variant="outline" size="sm" asChild>
                                                         <a href={`https://basecrashpads.com/admin/reservations/${encodeURIComponent(selectedDeal.lodgingInquiryId)}`} target="_blank" rel="noreferrer">View TDY allowance</a>
                                                     </Button>
-                                                ) : <Dialog open={isCalculatorOpen} onOpenChange={setIsCalculatorOpen}>
-                                                    <DialogTrigger asChild>
-                                                        <Button variant="outline" size="sm" className="gap-2 border-primary/20 hover:border-primary/50 text-primary">
-                                                            <Calculator className="h-4 w-4" />
-                                                            Calculate Opportunity Cost
-                                                        </Button>
-                                                    </DialogTrigger>
-                                                    <DialogContent className="w-[95vw] max-w-2xl bg-card border-white/5 backdrop-blur-xl max-h-[90vh] overflow-y-auto">
-                                                        <DialogHeader>
-                                                            <DialogTitle>Housing Allowance Calculator</DialogTitle>
-                                                        </DialogHeader>
-                                                        <Tabs defaultValue="on-base" className="w-full">
-                                                            <TabsList className="grid w-full grid-cols-2 mb-4">
-                                                                <TabsTrigger value="on-base">On-Base</TabsTrigger>
-                                                                <TabsTrigger value="off-base">Off-Base</TabsTrigger>
-                                                            </TabsList>
-                                                            <TabsContent value="on-base">
-                                                                <OnBaseLodgingCalculator
-                                                                    embedded
-                                                                    initialBase={selectedDeal.base}
-                                                                    initialStartDate={selectedDeal.startDate}
-                                                                    initialEndDate={selectedDeal.endDate}
-                                                                    onSyncValue={(val) => {
-                                                                        onSyncCalculatorValue(val, "ON_BASE");
-                                                                        setIsCalculatorOpen(false);
-                                                                    }}
-                                                                />
-                                                            </TabsContent>
-
-                                                            <TabsContent value="off-base">
-                                                                <OffBaseLodgingCalculator
-                                                                    embedded
-                                                                    initialBase={selectedDeal.base}
-                                                                    initialStartDate={selectedDeal.startDate}
-                                                                    initialEndDate={selectedDeal.endDate}
-                                                                    onSyncValue={(val) => {
-                                                                        onSyncCalculatorValue(val, "OFF_BASE");
-                                                                        setIsCalculatorOpen(false);
-                                                                    }}
-                                                                />
-                                                            </TabsContent>
-                                                        </Tabs>
-                                                    </DialogContent>
-                                                </Dialog>}
+                                                ) : null}
                                             </div>
+                                            {!selectedDeal.lodgingInquiryId && <label className="grid gap-1 text-sm">
+                                                Non-availability letter
+                                                <select className="rounded-md border border-input bg-background px-3 py-2"
+                                                    value={selectedDeal.nonAStatus || "unsure"}
+                                                    onChange={event => setSelectedDeal((prev: any) => ({...prev, nonAStatus:event.target.value}))}>
+                                                    <option value="unsure">Unconfirmed · use on-base rate</option>
+                                                    <option value="no">No · use on-base rate</option>
+                                                    <option value="yes">Yes · use off-base rate</option>
+                                                </select>
+                                            </label>}
                                             <div className="p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20 space-y-3">
                                                 <div className="flex items-center justify-between text-sm">
-                                                    <span className="text-muted-foreground">Opportunity Value</span>
-                                                    <span className="font-mono font-medium">${(Number(selectedDeal.value) || 0).toLocaleString()}</span>
+                                                    <span className="text-muted-foreground">{localQuote && localQuote.cents === null && shownValue != null ? "Recorded value · needs review" : "Opportunity value"}</span>
+                                                    <span className="font-mono font-medium">{shownValue == null ? "Awaiting rate or dates" : "$" + Number(shownValue).toLocaleString()}</span>
                                                 </div>
                                                 <div className="flex items-center justify-between text-sm">
                                                     <div className="flex flex-col">

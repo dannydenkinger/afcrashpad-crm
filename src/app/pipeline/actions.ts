@@ -1,6 +1,8 @@
 "use server"
 
 import { z } from "zod";
+import { priceLodging, stayDay } from "@/lib/official-lodging-server";
+import { nonAvailabilityStatus } from "@/lib/government-lodging";
 import { linkedInquiry } from "@/lib/base-crashpads-value";
 import { adminDb } from "@/lib/firebase-admin";
 import { revalidatePath } from "next/cache";
@@ -33,6 +35,9 @@ const bulkCreateOpportunitiesSchema = z.object({
         base: z.string().max(200).optional().or(z.literal("")),
         stage: z.string().max(100).optional(),
         dealName: z.string().max(200).optional(),
+        startDate: z.string().optional(),
+        endDate: z.string().optional(),
+        nonAStatus: z.enum(["yes","no","unsure"]).optional(),
         value: z.union([z.string(), z.number()]).optional(),
         margin: z.union([z.string(), z.number()]).optional(),
         priority: z.enum(["LOW", "MEDIUM", "HIGH"]).optional(),
@@ -60,6 +65,7 @@ const deletePipelineStageSchema = z.object({ id: firestoreIdSchema });
 const deletePipelineSchema = z.object({ id: firestoreIdSchema });
 
 const createNewDealSchema = z.object({
+    nonAStatus: z.enum(["yes","no","unsure"]).optional(),
     name: z.string().max(200).optional(),
     email: z.string().email().optional().or(z.literal("")),
     phone: z.string().max(50).optional().or(z.literal("")),
@@ -77,6 +83,7 @@ const createNewDealSchema = z.object({
 });
 
 const updateOpportunitySchema = z.object({
+    nonAStatus: z.enum(["yes","no","unsure"]).optional(),
     pipelineStageId: z.string().optional(),
     name: z.string().max(200).optional(),
     email: z.string().email().optional().or(z.literal("")),
@@ -253,6 +260,9 @@ export async function getPipelines() {
                 stage: stageInfo?.stageName || (data.status && data.status !== "open" ? "—" : "Unknown"),
                 value: Number(data.opportunityValue) || 0,
                 lodgingInquiryId: linkedInquiry(data) || null,
+                nonAStatus: nonAvailabilityStatus(data.nonAStatus, data.nonA),
+                valuationStatus: data.lodgingValuation?.status ?? null,
+                hasRecordedValue: data.opportunityValue != null,
                 margin: Number(data.estimatedProfit) || 0,
                 priority: data.priority || "MEDIUM",
                 startDate: startDate || null,
@@ -393,11 +403,16 @@ export async function bulkCreateOpportunities(opportunities: any[], pipelineId: 
             const stageId = stageMap.get(opp.stage?.toLowerCase()) || defaultStageId;
             const oppRef = adminDb.collection('opportunities').doc();
             
+            const valuation = await priceLodging(opp.base || "", opp.startDate, opp.endDate, opp.nonAStatus);
             batch.set(oppRef, {
+                ...valuation,
+                militaryBase: opp.base || null,
+                stayStartDate: opp.startDate || null,
+                stayEndDate: opp.endDate || null,
                 contactId: contactId,
                 pipelineStageId: stageId,
                 name: opp.dealName || `${opp.name}'s Deal`,
-                opportunityValue: parseFloat(opp.value) || 0,
+                opportunityValue: valuation.opportunityValue ?? (Number.isFinite(parseFloat(opp.value)) ? parseFloat(opp.value) : null),
                 estimatedProfit: parseFloat(opp.margin) || 0,
                 priority: opp.priority || "MEDIUM",
                 createdAt: new Date(),
@@ -701,12 +716,13 @@ export async function createNewDeal(data: any, pipelineId?: string) {
         }
 
         const oppRef = adminDb.collection('opportunities').doc();
+        const valuation = await priceLodging(data.base || "", data.startDate, data.endDate, data.nonAStatus);
         await oppRef.set({
             contactId: contactId,
             pipelineStageId: stageId,
             status: "open",
             name: `${data.name || "New Lead"} - Deal`,
-            opportunityValue: Number(data.value) || 0,
+            ...valuation,
             estimatedProfit: Number(data.margin) || 0,
             priority: data.priority || "MEDIUM",
             assigneeId: data.assigneeId || null,
@@ -740,7 +756,7 @@ export async function createNewDeal(data: any, pipelineId?: string) {
                 contactName: data.name || "New Lead",
                 contactEmail: data.email || "",
                 dealName: `${data.name || "New Lead"} - Deal`,
-                opportunityValue: Number(data.value) || 0,
+                opportunityValue: valuation.opportunityValue ?? 0,
                 militaryBase: data.base || "",
                 userId: (session.user as any).id || "",
             },
@@ -774,6 +790,7 @@ export async function createNewDeal(data: any, pipelineId?: string) {
 }
 
 export async function updateOpportunity(id: string, data: {
+    nonAStatus?: "yes" | "no" | "unsure";
     pipelineStageId?: string;
     name?: string;
     email?: string;
@@ -826,7 +843,7 @@ export async function updateOpportunity(id: string, data: {
             updateData.pipelineStageId = data.pipelineStageId;
         }
         if (data.name !== undefined) updateData.name = data.name;
-        if (data.value !== undefined) updateData.opportunityValue = Number(data.value) || 0;
+
         if (data.margin !== undefined) updateData.estimatedProfit = Number(data.margin) || 0;
         if (data.priority !== undefined) updateData.priority = data.priority;
         if (data.assigneeId !== undefined) updateData.assigneeId = data.assigneeId;
@@ -865,7 +882,18 @@ export async function updateOpportunity(id: string, data: {
             return { success: false, error: "Opportunity not found" };
         }
         const beforeData = snap.data() || {};
-        if (linkedInquiry(beforeData)) delete updateData.opportunityValue;
+        if (!linkedInquiry(beforeData) && (data.startDate !== undefined || data.endDate !== undefined || data.base !== undefined || data.nonAStatus !== undefined)) {
+            const base = data.base ?? beforeData.militaryBase ?? "";
+            const start = stayDay(data.startDate ?? beforeData.stayStartDate);
+            const end = stayDay(data.endDate ?? beforeData.stayEndDate);
+            const response = nonAvailabilityStatus(data.nonAStatus ?? beforeData.nonAStatus, beforeData.nonA);
+            const valuation = await priceLodging(base, start, end, response);
+            updateData.nonAStatus = response;
+            updateData.lodgingValuation = valuation.lodgingValuation;
+            const changedInputs = base !== (beforeData.militaryBase ?? "") || start !== stayDay(beforeData.stayStartDate) ||
+                end !== stayDay(beforeData.stayEndDate) || response !== nonAvailabilityStatus(beforeData.nonAStatus, beforeData.nonA);
+            if (valuation.opportunityValue !== null || changedInputs) updateData.opportunityValue = valuation.opportunityValue;
+        }
 
         // Handle deal status transitions
         if (data.status !== undefined && data.status !== (beforeData.status || "open")) {
@@ -887,7 +915,7 @@ export async function updateOpportunity(id: string, data: {
             updateData.stageHistory = history;
         }
 
-        if (Object.keys(updateData).length) await docRef.update(updateData);
+        if (Object.keys(updateData).length) await docRef.update(updateData, { lastUpdateTime: snap.updateTime! });
 
         // Auto-record commission + check referral conversion on stage change
         if (data.pipelineStageId !== undefined && data.pipelineStageId !== beforeData.pipelineStageId) {

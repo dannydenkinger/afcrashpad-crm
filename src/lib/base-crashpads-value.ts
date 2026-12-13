@@ -10,13 +10,26 @@ export function linkedInquiry(d: Record<string, unknown>): string {
     return /(?:^|\n)(?:Notes:\s*)?Portal inquiry ([\w-]{1,150}) · non-A:/i.exec(String(d.notes || ""))?.[1] || ""
 }
 
-export type ValueUpdate = { dealId: string; inquiryId: string; cents: number | null; version: string }
+type Valuation = Pick<import("./government-lodging").GovernmentQuote, "basis"|"status"|"nights"|"missingNights"|"revision">
+export type ValueUpdate = { dealId: string; inquiryId: string; cents: number | null; version: string;
+    nonAStatus?: "yes"|"no"|"unsure"; lodgingValuation?: Valuation }
+
+function validValuation(update: Partial<ValueUpdate>) {
+    const v = update.lodgingValuation
+    if (v === undefined) return update.nonAStatus === undefined
+    return v && ["yes","no","unsure"].includes(String(update.nonAStatus)) &&
+        v.basis === (update.nonAStatus === "yes" ? "off-base" : "on-base") &&
+        ["priced","missing-base","missing-dates","missing-rate"].includes(v.status) &&
+        (v.status === "priced") === (update.cents != null) && /^\d{4}-\d{2}-\d{2}$/.test(v.revision) &&
+        Number.isInteger(v.nights) && v.nights >= 0 && v.nights <= 3660 &&
+        Number.isInteger(v.missingNights) && v.missingNights >= 0 && v.missingNights <= v.nights
+}
 export function isValueUpdate(body: unknown): body is ValueUpdate {
     if (!body || typeof body !== "object") return false
     const b = body as Partial<ValueUpdate>
     return typeof b.dealId === "string" && portalKey.test(b.dealId) &&
         typeof b.inquiryId === "string" && portalKey.test(b.inquiryId) &&
-        typeof b.version === "string" && sourceVersion.test(b.version) && validCents(b.cents)
+        typeof b.version === "string" && sourceVersion.test(b.version) && validCents(b.cents) && !!validValuation(b)
 }
 
 export function valueDecision(d: Record<string, unknown>, u: ValueUpdate) {

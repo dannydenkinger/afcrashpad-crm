@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { calculateOnBaseLodging, lodgingData } from '../calculators/on-base'
+import { calculateOnBaseLodging, baseToZip } from '../calculators/on-base'
 import { calculateVALoan } from '../calculators/va-loan'
 import { calculateTripCosts, type TDYRate } from '../calculators/tdy'
 
@@ -59,20 +59,15 @@ describe('calculateOnBaseLodging', () => {
   })
 })
 
-describe('lodgingData', () => {
-  it('contains expected bases', () => {
-    expect(lodgingData).toHaveProperty('Altus AFB, OK')
-    expect(lodgingData).toHaveProperty('Nellis AFB, NV')
-    expect(lodgingData).toHaveProperty('Eglin AFB, FL')
+describe('published lodging coverage', () => {
+  it('uses the correct dated rate on each side of the fiscal year', () => {
+    expect(calculateOnBaseLodging('Keesler AFB, MS', '2026-09-30', '2026-10-02').breakdown)
+      .toEqual([{date:'2026-09-30',rate:99},{date:'2026-10-01',rate:102}])
   })
-
-  it('has rate periods with required fields', () => {
-    const altus = lodgingData['Altus AFB, OK']
-    expect(altus.length).toBeGreaterThan(0)
-    expect(altus[0]).toHaveProperty('start')
-    expect(altus[0]).toHaveProperty('end')
-    expect(altus[0]).toHaveProperty('rate')
-    expect(typeof altus[0].rate).toBe('number')
+  it('maps Creech to its designated government lodging', () => {
+    expect(baseToZip['Creech AFB, NV']).toBe('89018')
+    expect(calculateOnBaseLodging('Creech AFB, NV','2027-02-04','2027-02-07'))
+      .toEqual(calculateOnBaseLodging('Nellis AFB, NV','2027-02-04','2027-02-07'))
   })
 })
 

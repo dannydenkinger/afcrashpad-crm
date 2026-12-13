@@ -21,7 +21,8 @@ import {
     ChevronDown,
     ChevronUp
 } from "lucide-react";
-import { lodgingData, calculateOnBaseLodging, CalculationResult } from "@/lib/calculators/on-base";
+import { useLodgingCatalog } from "@/lib/use-lodging-catalog";
+import { baseToZip, calculateOnBaseLodging, CalculationResult } from "@/lib/calculators/on-base";
 import { db } from "@/lib/firebase";
 import { collection, addDoc, serverTimestamp } from "firebase/firestore";
 import { format } from "date-fns";
@@ -55,7 +56,8 @@ export function OnBaseLodgingCalculator({
     const [syncSuccess, setSyncSuccess] = useState<string | null>(null);
     const [expandedBreakdown, setExpandedBreakdown] = useState(false);
 
-    const bases = useMemo(() => Object.keys(lodgingData).sort(), []);
+    const catalog = useLodgingCatalog();
+    const bases = useMemo(() => Object.keys(baseToZip).sort(), []);
 
     const parseLocal = (ds: string) => {
         if (!ds) return new Date();
@@ -65,7 +67,7 @@ export function OnBaseLodgingCalculator({
 
     const handleCalculate = () => {
         if (!selectedBase || !startDate || !endDate) return;
-        const res = calculateOnBaseLodging(selectedBase, startDate, endDate);
+        const res = calculateOnBaseLodging(selectedBase, startDate, endDate, catalog);
         setResult(res);
         setExpandedBreakdown(false);
     };
@@ -205,7 +207,8 @@ export function OnBaseLodgingCalculator({
 
                 {/* Results Section */}
                 <AnimatePresence mode="wait">
-                    {result && (
+                    {result && !result.totalNights && <p role="status">Check the stay dates and installation. A published standard-room rate is needed for every night.</p>}
+                    {!!result?.totalNights && (
                         <motion.div
                             initial={{ opacity: 0, x: 20 }}
                             animate={{ opacity: 1, x: 0 }}

@@ -5,7 +5,8 @@ import { createNotification } from '@/app/notifications/actions';
 import { triggerSequence } from '@/lib/email-sequences';
 import { determineAssignee } from '@/lib/auto-assign';
 import * as z from 'zod';
-import { calculateOnBaseLodging, lodgingData } from '@/lib/calculators/on-base';
+import { formNonAStatus, priceLodging } from '@/lib/official-lodging-server';
+
 import { rateLimit, getRateLimitKey } from '@/lib/rate-limit';
 import { validateApiKey } from '@/lib/api-auth';
 
@@ -45,26 +46,6 @@ function ymdToIsoNoon(ymd: string): string | null {
     const d = new Date(yyyy, mm - 1, dd, 12, 0, 0);
     if (isNaN(d.getTime())) return null;
     return d.toISOString();
-}
-
-function normalizeBaseName(input: unknown): string | null {
-    const raw = String(input ?? '').trim();
-    if (!raw) return null;
-    const keys = Object.keys(lodgingData);
-    const rawLower = raw.toLowerCase();
-
-    const exact = keys.find(k => k.toLowerCase() === rawLower);
-    if (exact) return exact;
-
-    // If the form sends "Luke AFB" (no state), try a single unambiguous match.
-    const starts = keys.filter(k => k.toLowerCase().startsWith(`${rawLower},`));
-    if (starts.length === 1) return starts[0];
-
-    const includes = keys.filter(k => k.toLowerCase().includes(rawLower));
-    if (includes.length === 1) return includes[0];
-
-    // Fall back to the raw value (value calc will be 0 if unknown)
-    return raw;
 }
 
 // Define the expected schema from the WordPress webhook
@@ -274,20 +255,15 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: 'No pipeline stages found to assign the opportunity.' }, { status: 500 });
         }
 
-        // 5. Auto-calculate opportunity value from stay dates + base (on-base lodging rates)
-        let opportunityValue: number | null = 0;
         const stayStartDateIso = formattedStartDate;
         const stayEndDateIso = formattedEndDate;
-        const baseName = normalizeBaseName(data.base);
-
-        if (portalId && "lodging_opportunity_cents" in raw) {
-            opportunityValue = raw.lodging_opportunity_cents === null ? null : raw.lodging_opportunity_cents / 100;
-        } else if (portalId && typeof raw.value === "number" && Number.isFinite(raw.value) && raw.value >= 0) {
-            opportunityValue = raw.value;
-        } else if (baseName && startYmd && endYmd) {
-            const calc = calculateOnBaseLodging(baseName, startYmd, endYmd);
-            opportunityValue = calc.totalCost;
-        }
+        const baseName = data.base?.trim() || null;
+        const response = formNonAStatus(raw);
+        const valuation = await priceLodging(baseName || "", startYmd, endYmd, response);
+        const forwarded = portalId && "lodging_opportunity_cents" in raw;
+        const opportunityValue = forwarded
+            ? (raw.lodging_opportunity_cents === null ? null : raw.lodging_opportunity_cents / 100)
+            : valuation.opportunityValue;
 
         // Normalize special accommodations to array of labels
         const specialAccommodationLabels = (Array.isArray(data.special_accommodations) ? data.special_accommodations : [data.special_accommodations])
@@ -319,6 +295,8 @@ export async function POST(req: Request) {
         const opportunityName = `${finalName} - Inquiry`;
         const opportunity = {
             contactId: contactId,
+            nonAStatus: valuation.nonAStatus,
+            lodgingValuation: valuation.lodgingValuation,
             pipelineStageId: targetStageId,
             name: opportunityName,
             priority: "MEDIUM",

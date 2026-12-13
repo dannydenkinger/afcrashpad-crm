@@ -73,11 +73,11 @@ export async function syncVALoanToDeal(contactId: string, loanAmount: number) {
         const ref = adminDb.collection('opportunities').doc(opportunityId);
         const updated = await adminDb.runTransaction(async tx => {
             const data = (await tx.get(ref)).data();
-            if (!data || linkedInquiry(data)) return false;
+            if (!data || linkedInquiry(data) || data.lodgingValuation || data.militaryBase || data.stayStartDate) return false;
             tx.update(ref, {opportunityValue: loanAmount, updatedAt: new Date()});
             return true;
         });
-        if (!updated) return { success:false, error:"This opportunity’s lodging allowance is managed in Base Crashpads." };
+        if (!updated) return { success:false, error:"This opportunity uses the government lodging allowance for its stay dates." };
 
         revalidatePath("/contacts");
         return { success: true };

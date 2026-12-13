@@ -315,29 +315,6 @@ function PipelineContent() {
         }
     };
 
-    const handleSyncCalculatorValue = (val: number, type: "BAH" | "VA" | "ON_BASE" | "OFF_BASE") => {
-        let updatedValue = val;
-        if ((type === "ON_BASE") && val < 1000) {
-            updatedValue = val * 30; // Estimate monthly if it looks like a daily rate
-        }
-        const updatedMargin = updatedValue * 0.25;
-
-        const updatedPipelines = { ...pipelines };
-        const deals = updatedPipelines[activePipelineKey].deals;
-        const dealIdx = deals.findIndex((d: any) => d.id === selectedDeal.id);
-
-        if (selectedDeal && dealIdx !== -1) {
-            deals[dealIdx] = {
-                ...deals[dealIdx],
-                value: updatedValue,
-                margin: updatedMargin
-            };
-            setPipelines(updatedPipelines);
-            // We need to update the selectedDeal state too to reflect in the UI immediately
-            setSelectedDeal({ ...deals[dealIdx] });
-        }
-    };
-
     const newDealTemplate = () => ({
         id: 'new',
         name: '',
@@ -611,6 +588,7 @@ function PipelineContent() {
                         email: selectedDeal.email,
                         phone: selectedDeal.phone,
                         base: selectedDeal.base,
+                        nonAStatus: selectedDeal.nonAStatus ?? "unsure",
                         stage: selectedDeal.stage,
                         priority: selectedDeal.priority,
                         startDate: selectedDeal.startDate,
@@ -640,7 +618,7 @@ function PipelineContent() {
                     name: selectedDeal.name != null ? String(selectedDeal.name) : "",
                     email: selectedDeal.email != null ? String(selectedDeal.email) : "",
                     phone: selectedDeal.phone != null ? String(selectedDeal.phone) : "",
-                    value: Number(selectedDeal.value) || 0,
+                    nonAStatus: selectedDeal.nonAStatus ?? "unsure",
                     margin: Number(selectedDeal.margin) || 0,
                     priority: selectedDeal.priority != null ? String(selectedDeal.priority) : "MEDIUM",
                     startDate: selectedDeal.startDate ? String(selectedDeal.startDate) : "",
@@ -936,7 +914,6 @@ function PipelineContent() {
                     saveStatus={saveStatus}
                     onSave={handleSaveOpportunity}
                     onDelete={(id: string) => setDeleteTarget(id)}
-                    onSyncCalculatorValue={handleSyncCalculatorValue}
                     contactTimeline={contactTimeline}
                     timelineLoading={timelineLoading}
                     onRefetchTimeline={refetchContactTimeline}
@@ -1478,7 +1455,6 @@ function PipelineContent() {
                 saveStatus={saveStatus}
                 onSave={handleSaveOpportunity}
                 onDelete={(id: string) => setDeleteTarget(id)}
-                onSyncCalculatorValue={handleSyncCalculatorValue}
                 contactTimeline={contactTimeline}
                 timelineLoading={timelineLoading}
                 onRefetchTimeline={refetchContactTimeline}
