@@ -19,6 +19,9 @@ export function calculateOnBaseLodging(base: string, startDateStr: string, endDa
 }
 
 export const baseToZip: Record<string, string> = {
+    "Morris ANG, AZ": "85706",
+    "Norfolk NAS, VA": "23511",
+    "NAS Corpus Christi, TX": "78419",
     "Creech AFB, NV": "89018",
     "Air Force Academy, CO": "80840",
     "Altus AFB, OK": "73523",

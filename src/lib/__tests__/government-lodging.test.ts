@@ -20,6 +20,10 @@ describe("inquiry lodging allowance", () => {
     expect(quote.cents).toBe(30400);
     expect(quote.periods.map(p=>p.nightly)).toEqual([128,176]);
   });
+  it("uses the 162nd Wing’s designated quarters at Davis-Monthan", () => {
+    const dates=["2024-09-30","2024-10-02"] as const;
+    expect(governmentLodgingQuote("Morris ANG",...dates,false)).toEqual(governmentLodgingQuote("Davis-Monthan AFB, AZ",...dates,false));
+  });
   it("leaves incomplete coverage pending", () => {
     expect(governmentLodgingQuote("keesler-afb","2027-09-30","2027-10-02",false)).toMatchObject({cents:null,missingNights:1});
     expect(governmentLodgingQuote("unknown","2027-01-01","2027-01-03",false)).toMatchObject({cents:null,status:"missing-base"});
