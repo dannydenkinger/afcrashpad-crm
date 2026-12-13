@@ -1,6 +1,7 @@
 "use server"
 
 import { z } from "zod";
+import { linkedInquiry } from "@/lib/base-crashpads-value";
 import { adminDb } from "@/lib/firebase-admin";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
@@ -251,6 +252,7 @@ export async function getPipelines() {
                 base: base || null,
                 stage: stageInfo?.stageName || (data.status && data.status !== "open" ? "—" : "Unknown"),
                 value: Number(data.opportunityValue) || 0,
+                lodgingInquiryId: linkedInquiry(data) || null,
                 margin: Number(data.estimatedProfit) || 0,
                 priority: data.priority || "MEDIUM",
                 startDate: startDate || null,
@@ -863,6 +865,7 @@ export async function updateOpportunity(id: string, data: {
             return { success: false, error: "Opportunity not found" };
         }
         const beforeData = snap.data() || {};
+        if (linkedInquiry(beforeData)) delete updateData.opportunityValue;
 
         // Handle deal status transitions
         if (data.status !== undefined && data.status !== (beforeData.status || "open")) {
@@ -884,7 +887,7 @@ export async function updateOpportunity(id: string, data: {
             updateData.stageHistory = history;
         }
 
-        await docRef.update(updateData);
+        if (Object.keys(updateData).length) await docRef.update(updateData);
 
         // Auto-record commission + check referral conversion on stage change
         if (data.pipelineStageId !== undefined && data.pipelineStageId !== beforeData.pipelineStageId) {

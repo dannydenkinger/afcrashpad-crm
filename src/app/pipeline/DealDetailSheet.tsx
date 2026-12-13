@@ -829,7 +829,11 @@ export function DealDetailSheet({
                                         <div className="space-y-4">
                                             <div className="flex items-center justify-between">
                                                 <h3 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Financial Calculation</h3>
-                                                <Dialog open={isCalculatorOpen} onOpenChange={setIsCalculatorOpen}>
+                                                {selectedDeal.lodgingInquiryId ? (
+                                                    <Button variant="outline" size="sm" asChild>
+                                                        <a href={`https://basecrashpads.com/admin/reservations/${encodeURIComponent(selectedDeal.lodgingInquiryId)}`} target="_blank" rel="noreferrer">View TDY allowance</a>
+                                                    </Button>
+                                                ) : <Dialog open={isCalculatorOpen} onOpenChange={setIsCalculatorOpen}>
                                                     <DialogTrigger asChild>
                                                         <Button variant="outline" size="sm" className="gap-2 border-primary/20 hover:border-primary/50 text-primary">
                                                             <Calculator className="h-4 w-4" />
@@ -872,7 +876,7 @@ export function DealDetailSheet({
                                                             </TabsContent>
                                                         </Tabs>
                                                     </DialogContent>
-                                                </Dialog>
+                                                </Dialog>}
                                             </div>
                                             <div className="p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20 space-y-3">
                                                 <div className="flex items-center justify-between text-sm">

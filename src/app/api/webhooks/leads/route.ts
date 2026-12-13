@@ -82,6 +82,8 @@ const webhookSchema = z.object({
     reason_for_stay: z.string().nullish(),
 });
 
+import { linkedInquiry, validCents } from "@/lib/base-crashpads-value"
+
 export async function POST(req: Request) {
     try {
         // Rate limit: 30 webhook submissions per minute per IP
@@ -123,6 +125,10 @@ export async function POST(req: Request) {
 
         // Normalize UTM params (support both utm_source and utmSource styles)
         const utmSource = raw.utm_source ?? raw.utmSource ?? raw.UTM_Source ?? null;
+        const portalId = utmSource === "basecrashpads-portal" && typeof raw.portal_inquiry_id === "string" && /^[\w-]{1,150}$/.test(raw.portal_inquiry_id) ? raw.portal_inquiry_id : "";
+        if (portalId && "lodging_opportunity_cents" in raw && !validCents(raw.lodging_opportunity_cents)) {
+            return NextResponse.json({error:"Invalid lodging allowance"}, {status:400});
+        }
         const utmMedium = raw.utm_medium ?? raw.utmMedium ?? raw.UTM_Medium ?? null;
         const utmCampaign = raw.utm_campaign ?? raw.utmCampaign ?? raw.UTM_Campaign ?? null;
         const utmTerm = raw.utm_term ?? raw.utmTerm ?? raw.UTM_Term ?? null;
@@ -179,6 +185,16 @@ export async function POST(req: Request) {
 
         const data = parseResult.data;
         const finalName = data.name || `${data.first_name || ''} ${data.last_name || ''}`.trim() || 'Website Lead';
+        const opportunities = adminDb.collection("opportunities");
+        const oppRef = portalId ? opportunities.doc("base-" + portalId) : opportunities.doc();
+        if (portalId) {
+            const existing = await oppRef.get();
+            const candidate = existing.exists ? existing : (await opportunities.where("portalInquiryId","==",portalId).limit(2).get()).docs.find(d => linkedInquiry(d.data()) === portalId);
+            if (candidate) {
+                if (candidate.get("deletedAt")) return NextResponse.json({error:"Linked opportunity was removed"},{status:409});
+                return NextResponse.json({opportunityId: candidate.id, contactId: candidate.get("contactId")});
+            }
+        }
 
         // Format dates if provided
         const startYmd = normalizeDateToYmd(data.startDate);
@@ -259,12 +275,16 @@ export async function POST(req: Request) {
         }
 
         // 5. Auto-calculate opportunity value from stay dates + base (on-base lodging rates)
-        let opportunityValue = 0;
+        let opportunityValue: number | null = 0;
         const stayStartDateIso = formattedStartDate;
         const stayEndDateIso = formattedEndDate;
         const baseName = normalizeBaseName(data.base);
 
-        if (baseName && startYmd && endYmd) {
+        if (portalId && "lodging_opportunity_cents" in raw) {
+            opportunityValue = raw.lodging_opportunity_cents === null ? null : raw.lodging_opportunity_cents / 100;
+        } else if (portalId && typeof raw.value === "number" && Number.isFinite(raw.value) && raw.value >= 0) {
+            opportunityValue = raw.value;
+        } else if (baseName && startYmd && endYmd) {
             const calc = calculateOnBaseLodging(baseName, startYmd, endYmd);
             opportunityValue = calc.totalCost;
         }
@@ -297,15 +317,14 @@ export async function POST(req: Request) {
 
         // 6. Create the Opportunity (New Deal from website inquiry)
         const opportunityName = `${finalName} - Inquiry`;
-        const oppRef = adminDb.collection('opportunities').doc();
-
-        await oppRef.set({
+        const opportunity = {
             contactId: contactId,
             pipelineStageId: targetStageId,
             name: opportunityName,
             priority: "MEDIUM",
             opportunityValue,
-            estimatedProfit: Math.round(opportunityValue * 0.25),
+            estimatedProfit: Math.round((opportunityValue ?? 0) * 0.25),
+            ...(portalId && {portalInquiryId: portalId}),
             source: 'webhook',
             stayStartDate: stayStartDateIso,
             stayEndDate: stayEndDateIso,
@@ -325,7 +344,16 @@ export async function POST(req: Request) {
             lastSeenBy: null,
             createdAt: new Date(),
             updatedAt: new Date()
-        });
+        };
+        if (portalId) {
+            try { await oppRef.create(opportunity); }
+            catch (error) {
+                if ((error as {code?:number}).code !== 6) throw error;
+                const existing = await oppRef.get();
+                if (!existing.exists) throw error;
+                return NextResponse.json({opportunityId: existing.id, contactId: existing.get("contactId")});
+            }
+        } else await oppRef.set(opportunity);
 
         // 6b. Auto-assign based on configured rules
         let autoAssignedTo: string | null = null;

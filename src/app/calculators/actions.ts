@@ -1,6 +1,7 @@
 "use server"
 
 import { adminDb } from "@/lib/firebase-admin";
+import { linkedInquiry } from "@/lib/base-crashpads-value";
 import { requireAuth } from "@/lib/auth-guard";
 import { revalidatePath } from "next/cache";
 import { calculateBAH } from "@/lib/calculators/bah";
@@ -69,10 +70,14 @@ export async function syncVALoanToDeal(contactId: string, loanAmount: number) {
             return { success: false, error: "No active opportunity found for this contact." };
         }
 
-        await adminDb.collection('opportunities').doc(opportunityId).update({
-            opportunityValue: loanAmount,
-            updatedAt: new Date()
+        const ref = adminDb.collection('opportunities').doc(opportunityId);
+        const updated = await adminDb.runTransaction(async tx => {
+            const data = (await tx.get(ref)).data();
+            if (!data || linkedInquiry(data)) return false;
+            tx.update(ref, {opportunityValue: loanAmount, updatedAt: new Date()});
+            return true;
         });
+        if (!updated) return { success:false, error:"This opportunity’s lodging allowance is managed in Base Crashpads." };
 
         revalidatePath("/contacts");
         return { success: true };

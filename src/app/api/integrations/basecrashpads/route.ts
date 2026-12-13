@@ -1,6 +1,7 @@
 import { OAuth2Client } from "google-auth-library"
 import { FieldPath, Timestamp } from "firebase-admin/firestore"
 import { adminDb } from "@/lib/firebase-admin"
+import { isValueUpdate, valueDecision } from "@/lib/base-crashpads-value"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -92,5 +93,33 @@ export async function GET(req: Request) {
     } catch {
         console.error("[basecrashpads-export] source read failed",Object.hasOwn(financialFields,source) ? source : "inquiries")
         return json({error:"Source temporarily unavailable"},503)
+    }
+}
+
+export async function PATCH(req: Request) {
+    if (!await authorized(req)) return json({error:"Unauthorized"}, 401)
+    const update = await req.json().catch(() => null)
+    if (!isValueUpdate(update)) return json({error:"Invalid opportunity valuation"}, 400)
+    try {
+        const ref = adminDb.collection("opportunities").doc(update.dealId)
+        const result = await adminDb.runTransaction(async tx => {
+            const deal = (await tx.get(ref)).data()
+            if (!deal) return "unlinked"
+            const status = valueDecision(deal, update)
+            if (status === "unlinked" || status === "stale") return status
+            if (status === "matched" && deal.baseCrashpadsValueVersion === update.version) return status
+            const value = update.cents === null ? null : update.cents / 100
+            if (status === "updated") {
+                tx.set(ref.collection("lodgingValueHistory").doc(), {
+                    previousValue: deal.opportunityValue ?? null, value, inquiryId: update.inquiryId,
+                    sourceVersion: update.version, recordedAt: Timestamp.now(),
+                })
+            }
+            tx.update(ref, { opportunityValue: value, portalInquiryId: update.inquiryId, baseCrashpadsValueVersion: update.version })
+            return status
+        })
+        return result === "unlinked" ? json({error:"Linked opportunity not found"}, 409) : json({version:1,status:result})
+    } catch {
+        return json({error:"Opportunity update temporarily unavailable"}, 503)
     }
 }
